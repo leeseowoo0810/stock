@@ -143,20 +143,36 @@ const cls=x=>x>=0?"up":"dn";
 const bd=v=>`<span class="b ${v=="매수"?"up":v=="매도"?"dn":"mu"}">${v}</span>`;
 const lastTxt=s=>s.last?`${s.d[s.last.i]}<br><span class="${s.last.t=="buy"?"up":"dn"}">${s.last.t=="buy"?"매수":"매도"}</span> · ${s.last.w}`:"-";
 let H=[];try{H=JSON.parse(localStorage.getItem("sm_h")||"[]")}catch(e){}
-const save=()=>{try{localStorage.setItem("sm_h",JSON.stringify(H))}catch(e){}};
+const ls=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k)||"";localStorage.setItem(k,v)}catch(e){return""}};
+let KEY=ls("sm_key"),sync="로컬 저장 (서버 동기화 꺼짐)",chain=Promise.resolve();
+const api=async(method,body)=>{const r=await fetch("/api/holdings",{method,headers:{"x-sync-key":encodeURIComponent(KEY),"Content-Type":"application/json"},body,signal:AbortSignal.timeout(8000)});
+ if(!r.ok)throw new Error(r.status==401?"비밀번호가 틀립니다":r.status==503?"서버 저장소 설정이 필요합니다":"서버 응답 "+r.status);return r.json()};
+const showSync=()=>{const e=document.querySelector("#sy");if(e)e.textContent=sync};
+function push(){if(!KEY)return;ls("sm_dirty","1");const body=JSON.stringify({holdings:H});
+ chain=chain.then(()=>api("PUT",body)).then(()=>{ls("sm_dirty","");sync="✅ 서버에 저장됨"}).catch(e=>{sync="⚠️ 서버 저장 실패: "+e.message+" (이 브라우저에는 저장됨)"}).then(showSync)}
+const save=()=>{ls("sm_h",JSON.stringify(H));push()};
+async function pull(merge){if(!KEY)return;
+ try{const{holdings:r}=await api("GET");
+  if(!r||(!merge&&ls("sm_dirty"))){push();return}
+  H=merge?[...r,...H.filter(h=>!r.some(x=>x.t==h.t))]:r;
+  ls("sm_h",JSON.stringify(H));sync="✅ 서버와 동기화됨";if(merge&&H.length>r.length)push();
+ }catch(e){sync="⚠️ 동기화 실패: "+e.message}}
+async function connect(){const k=prompt("동기화 비밀번호 (Vercel의 SYNC_KEY 값)");if(!k)return;KEY=k;ls("sm_key",k);await pull(true);await chain;reload()}
+function reload(){["d","w","m"].forEach(x=>{delete loaded[x];S[x]={}});render()}
 const list=()=>T.map(gs).filter(Boolean);
 
 let ferr="";
 function banner(){$("#bn").innerHTML=mode=="real"?`<div class="note">🟢 <b>실제 시세</b> 사용 중 (Yahoo Finance 기반, 최대 15분 지연될 수 있음)${ferr?`<br>⚠️ ${ferr}`:""}</div>`:mode=="sim"?`<div class="note">⚠️ <b>샘플 모드</b> — 시세 서버(/api/bars)에서 시세를 받지 못해 시뮬레이션 데이터를 보여줍니다. 가격은 실제와 다릅니다.<br>사유: ${ferr||"연결 안 됨"}</div>`:""}
 async function load(silent){
  if(mode=="sim"||loaded[tf])return;
- if(!silent)$("#main").innerHTML=`<div class="card">📡 시세 불러오는 중… <span id="pg">0</span>/${T.length}</div>`;
- const q=[];for(let i=0;i<T.length;i+=10)q.push(T.slice(i,i+10));
+ if(!silent)$("#main").innerHTML=`<div class="card">📡 시세 불러오는 중… <span id="pg">0</span>/${new Set([...T,...H.map(h=>h.t)]).size}</div>`;
+ const A=[...new Set([...T,...H.map(h=>h.t)])];
+ const q=[];for(let i=0;i<A.length;i+=10)q.push(A.slice(i,i+10));
  let done=0,okc=0;const errs=[];
  const one=async b=>{for(let a=0;a<2;a++){try{const r=await fetch(`/api/bars?tf=${tf}&symbols=${b.join(",")}`);if(!r.ok)throw new Error("HTTP "+r.status);const j=await r.json();Object.assign(BARS[tf],j);okc++;return}catch(e){if(a)errs.push(e.message||String(e))}}};
- await Promise.all([0,1,2].map(async()=>{while(q.length){await one(q.shift());done+=10;const e=$("#pg");if(e)e.textContent=Math.min(done,T.length)}}));
+ await Promise.all([0,1,2].map(async()=>{while(q.length){await one(q.shift());done+=10;const e=$("#pg");if(e)e.textContent=Math.min(done,A.length)}}));
  const got=Object.keys(BARS[tf]).length;
- if(got){mode="real";if(okc)stamp=Date.now();ferr=got<T.length||errs.length?`${got}/${T.length}종목 수신 (실패 사유: ${errs[0]||"Yahoo가 일부 종목 응답 안 함"})`:""}
+ if(got){mode="real";if(okc)stamp=Date.now();ferr=got<A.length||errs.length?`${got}/${A.length}종목 수신 (실패 사유: ${errs[0]||"Yahoo가 일부 종목 응답 안 함"})`:""}
  else if(mode!="real"){mode="sim";ferr=errs[0]||"응답에 시세 데이터가 없음"}
  loaded[tf]=1;banner();
 }
@@ -216,13 +232,19 @@ function renderDet(){
 function renderHold(){
  const rows=H.map((h,i)=>{const s=gs(h.t);if(!s)return"";const cost=h.avg*h.q,val=s.px*h.q,pl=(s.px/h.avg-1)*100;
   return `<tr class="k" onclick="pick('${h.t}')"><td><b>${h.t}</b></td><td>${h.q}</td><td>${usd(h.avg)}</td><td>${usd(cost)}</td><td>${usd(s.px)}</td><td class="${cls(pl)}">${pc(pl)}<br>${usd(val-cost)}</td><td>${bd(s.verdict)}<div style="margin-top:4px">${chips(s)}</div></td><td>${adv(s,h)}</td><td><button class="btn" onclick="event.stopPropagation();del(${i})">삭제</button></td></tr>`}).join("");
- $("#main").innerHTML=`<h2>종목 등록</h2><div class="card"><div class="fr"><div><label>종목(티커)</label><input id="ft" list="tl" placeholder="AAPL"></div><div><label>평단가(USD)</label><input id="fa" type="number" step="any" min="0"></div><div><label>수량(주)</label><input id="fq" type="number" step="any" min="0"></div><div><label>또는 총 매수금액(USD)</label><input id="fm" type="number" step="any" min="0"></div><button class="btn p" onclick="addH()">등록</button></div><datalist id="tl">${T.map(t=>`<option>${t}</option>`).join("")}</datalist><div class="mu" style="margin-top:6px">평단 + 수량, 또는 평단 + 총 매수금액 중 하나를 입력하세요. 같은 종목을 다시 등록하면 덮어씌워집니다. 데이터는 이 브라우저에만 저장됩니다. 입력은 달러 기준이며, 원화 표시는 현재 환율로 환산한 값입니다(환차손익 미반영).</div><div id="msg" class="dn"></div></div><h2>내 종목별 매수·매도 추천</h2><div class="card sc">${H.length?`<table><tr><th>종목</th><th>수량</th><th>평단</th><th>투자금</th><th>현재가</th><th>손익</th><th>신호</th><th>추천</th><th></th></tr>${rows}</table>`:"<div class='mu'>등록된 종목이 없습니다.</div>"}</div>`;
+ $("#main").innerHTML=`<h2>종목 등록</h2><div class="card"><div class="fr"><div><label>종목(티커)</label><input id="ft" list="tl" placeholder="AAPL"></div><div><label>평단가(USD)</label><input id="fa" type="number" step="any" min="0"></div><div><label>수량(주)</label><input id="fq" type="number" step="any" min="0"></div><div><label>또는 총 매수금액(USD)</label><input id="fm" type="number" step="any" min="0"></div><button class="btn p" onclick="addH()">등록</button></div><datalist id="tl">${T.map(t=>`<option>${t}</option>`).join("")}</datalist><div class="mu" style="margin-top:6px">평단 + 수량, 또는 평단 + 총 매수금액 중 하나를 입력하세요. 같은 종목을 다시 등록하면 덮어씌워집니다. 미국 상장 종목은 티커를 직접 입력해 추가할 수 있습니다. 입력은 달러 기준이며, 원화 표시는 현재 환율로 환산한 값입니다(환차손익 미반영).</div><div class="mu" style="margin-top:6px"><span id="sy">${sync}</span> <button class="btn" style="padding:2px 10px;font-size:12px" onclick="connect()">서버 동기화 설정</button></div><div id="msg" class="dn"></div></div><h2>내 종목별 매수·매도 추천</h2><div class="card sc">${H.length?`<table><tr><th>종목</th><th>수량</th><th>평단</th><th>투자금</th><th>현재가</th><th>손익</th><th>신호</th><th>추천</th><th></th></tr>${rows}</table>`:"<div class='mu'>등록된 종목이 없습니다.</div>"}</div>`;
 }
-function addH(){
+async function addH(){
  const t=$("#ft").value.trim().toUpperCase(),a=+$("#fa").value;let q=+$("#fq").value;const m=+$("#fm").value;
  if(!q&&m&&a)q=m/a;
- if(!T.includes(t)){$("#msg").textContent="목록에 없는 종목입니다. (미국 100대 종목만 지원)";return}
+ if(!/^[A-Z.\-]{1,6}$/.test(t)){$("#msg").textContent="티커를 확인하세요. (예: AAPL, BRK.B)";return}
  if(!(a>0&&q>0)){$("#msg").textContent="평단과 수량(또는 총 매수금액)을 입력하세요.";return}
+ if(!T.includes(t)){
+  if(mode!="real"){$("#msg").textContent="샘플 모드에서는 목록에 없는 종목을 확인할 수 없습니다.";return}
+  $("#msg").textContent="종목 확인 중…";
+  try{await Promise.all(["d","w","m"].map(async k=>{const r=await fetch(`/api/bars?tf=${k}&symbols=${t}`);const j=await r.json();if(j[t]){BARS[k][t]=j[t];delete S[k][t]}}))}catch(e){}
+  if(!BARS[tf][t]||BARS[tf][t].c.length<60){$("#msg").textContent="시세를 찾을 수 없거나 데이터가 부족한 종목입니다.";return}
+ }
  H=H.filter(h=>h.t!=t);H.push({t,avg:a,q});save();renderHold();
 }
 function del(i){H.splice(i,1);save();renderHold();renderDet()}
@@ -275,7 +297,7 @@ async function refresh(auto){
  await load(auto);await render();
 }
 setInterval(tickMk,1e3);setInterval(()=>refresh(true),3e5);tickMk();
-showCur();loadFx().then(render);
+showCur();Promise.all([loadFx(),pull()]).then(render);
 setInterval(async()=>{await loadFx();if(cur=="KRW"&&![...document.querySelectorAll("input")].some(i=>i.value))render()},3e5);
 </script>
 </body>

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -58,6 +58,7 @@ svg{width:100%;height:auto;display:block}
 <body>
 <div class="w">
 <h1>📈 주식 관리 모니터링</h1>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><button class="btn" id="cb" onclick="toggleCur()"></button><button class="btn" id="tb" onclick="toggleTheme()"></button><span id="fxr" style="font-weight:600">환율 불러오는 중…</span></div>
 <div class="mu">미국 대형주 100종목 · RSI / MACD / 이동평균 / 거래량 · 상승·매수 빨강, 하락·매도 파랑 · 참고용 정보이며 투자 권유가 아닙니다.</div>
 <div class="card" id="mk" style="margin-top:10px"><div class="mk"><div class="clk"><span class="mu">🇰🇷 서울 (KST)</span><b id="ck"></b></div><div class="clk"><span class="mu">🇺🇸 뉴욕 (<span id="ez"></span>)</span><b id="ce"></b></div><div><span class="mu">미국 시장 상태</span><div class="st" id="sb"></div><div class="mu" id="sn"></div></div></div><div class="ss" id="ss"></div><div class="mu" style="margin-top:8px"><span id="fr"></span> <button class="btn" id="rb" onclick="refresh(false)" style="padding:2px 10px;font-size:12px;display:none">지금 갱신</button></div></div>
 <div id="bn"></div>
@@ -120,7 +121,23 @@ function analyze(t,k,bars){
 }
 function gs(t){if(!S[tf][t]){let b=BARS[tf][t];if(!b&&mode!="real")b=BARS[tf][t]=sim(t,tf);if(!b||b.c.length<60)return null;S[tf][t]=analyze(t,tf,b)}return S[tf][t]}
 const $=s=>document.querySelector(s);
-const usd=x=>x.toLocaleString("en-US",{style:"currency",currency:"USD"});
+let cur="USD",fx=null,fxT=0,theme="dark";
+try{cur=localStorage.getItem("sm_cur")||cur;theme=localStorage.getItem("sm_theme")||theme}catch(e){}
+const keep=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const usd=x=>cur=="KRW"&&fx?Math.round(x*fx).toLocaleString("ko-KR",{style:"currency",currency:"KRW"}):x.toLocaleString("en-US",{style:"currency",currency:"USD"});
+function showCur(){
+ $("#cb").textContent=cur=="KRW"&&fx?"$ 달러로 보기":"₩ 원화로 보기";$("#cb").disabled=!fx;
+ $("#tb").textContent=theme=="dark"?"☀️ 라이트 모드":"🌙 나이트 모드";
+ document.documentElement.dataset.theme=theme;
+}
+function toggleTheme(){theme=theme=="dark"?"light":"dark";keep("sm_theme",theme);showCur()}
+function toggleCur(){cur=cur=="KRW"?"USD":"KRW";keep("sm_cur",cur);showCur();render()}
+async function loadFx(){
+ try{const r=await fetch("/api/fx");if(!r.ok)throw 0;const j=await r.json();if(!(j.rate>0))throw 0;fx=j.rate;fxT=j.time*1000;
+  $("#fxr").textContent=`💱 1달러 = ${fx.toLocaleString("ko-KR",{maximumFractionDigits:2})}원 (${new Date(fxT).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})} KST 기준)`;
+ }catch(e){$("#fxr").textContent=fx?`💱 1달러 = ${fx.toLocaleString("ko-KR")}원 (갱신 실패, 이전 값)`:"💱 환율을 불러오지 못했습니다"}
+ showCur();
+}
 const pc=x=>(x>=0?"+":"")+x.toFixed(2)+"%";
 const cls=x=>x>=0?"up":"dn";
 const bd=v=>`<span class="b ${v=="매수"?"up":v=="매도"?"dn":"mu"}">${v}</span>`;
@@ -199,7 +216,7 @@ function renderDet(){
 function renderHold(){
  const rows=H.map((h,i)=>{const s=gs(h.t);if(!s)return"";const cost=h.avg*h.q,val=s.px*h.q,pl=(s.px/h.avg-1)*100;
   return `<tr class="k" onclick="pick('${h.t}')"><td><b>${h.t}</b></td><td>${h.q}</td><td>${usd(h.avg)}</td><td>${usd(cost)}</td><td>${usd(s.px)}</td><td class="${cls(pl)}">${pc(pl)}<br>${usd(val-cost)}</td><td>${bd(s.verdict)}<div style="margin-top:4px">${chips(s)}</div></td><td>${adv(s,h)}</td><td><button class="btn" onclick="event.stopPropagation();del(${i})">삭제</button></td></tr>`}).join("");
- $("#main").innerHTML=`<h2>종목 등록</h2><div class="card"><div class="fr"><div><label>종목(티커)</label><input id="ft" list="tl" placeholder="AAPL"></div><div><label>평단가(USD)</label><input id="fa" type="number" step="any" min="0"></div><div><label>수량(주)</label><input id="fq" type="number" step="any" min="0"></div><div><label>또는 총 매수금액(USD)</label><input id="fm" type="number" step="any" min="0"></div><button class="btn p" onclick="addH()">등록</button></div><datalist id="tl">${T.map(t=>`<option>${t}</option>`).join("")}</datalist><div class="mu" style="margin-top:6px">평단 + 수량, 또는 평단 + 총 매수금액 중 하나를 입력하세요. 같은 종목을 다시 등록하면 덮어씌워집니다. 데이터는 이 브라우저에만 저장됩니다.</div><div id="msg" class="dn"></div></div><h2>내 종목별 매수·매도 추천</h2><div class="card sc">${H.length?`<table><tr><th>종목</th><th>수량</th><th>평단</th><th>투자금</th><th>현재가</th><th>손익</th><th>신호</th><th>추천</th><th></th></tr>${rows}</table>`:"<div class='mu'>등록된 종목이 없습니다.</div>"}</div>`;
+ $("#main").innerHTML=`<h2>종목 등록</h2><div class="card"><div class="fr"><div><label>종목(티커)</label><input id="ft" list="tl" placeholder="AAPL"></div><div><label>평단가(USD)</label><input id="fa" type="number" step="any" min="0"></div><div><label>수량(주)</label><input id="fq" type="number" step="any" min="0"></div><div><label>또는 총 매수금액(USD)</label><input id="fm" type="number" step="any" min="0"></div><button class="btn p" onclick="addH()">등록</button></div><datalist id="tl">${T.map(t=>`<option>${t}</option>`).join("")}</datalist><div class="mu" style="margin-top:6px">평단 + 수량, 또는 평단 + 총 매수금액 중 하나를 입력하세요. 같은 종목을 다시 등록하면 덮어씌워집니다. 데이터는 이 브라우저에만 저장됩니다. 입력은 달러 기준이며, 원화 표시는 현재 환율로 환산한 값입니다(환차손익 미반영).</div><div id="msg" class="dn"></div></div><h2>내 종목별 매수·매도 추천</h2><div class="card sc">${H.length?`<table><tr><th>종목</th><th>수량</th><th>평단</th><th>투자금</th><th>현재가</th><th>손익</th><th>신호</th><th>추천</th><th></th></tr>${rows}</table>`:"<div class='mu'>등록된 종목이 없습니다.</div>"}</div>`;
 }
 function addH(){
  const t=$("#ft").value.trim().toUpperCase(),a=+$("#fa").value;let q=+$("#fq").value;const m=+$("#fm").value;
@@ -258,7 +275,8 @@ async function refresh(auto){
  await load(auto);await render();
 }
 setInterval(tickMk,1e3);setInterval(()=>refresh(true),3e5);tickMk();
-render();
+showCur();loadFx().then(render);
+setInterval(async()=>{await loadFx();if(cur=="KRW"&&![...document.querySelectorAll("input")].some(i=>i.value))render()},3e5);
 </script>
 </body>
 </html>
